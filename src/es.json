@@ -1,5 +1,5 @@
 {
-  "LumaDub 1.3.1  ·  Local dubbing\n\nCreate a Spanish MP3 track from English audio or video. Voice A is a single synthetic voice for all speakers.\n\nSelect the document icon to review the script. To resume a job, select the video and start it again.\n\nEach project is saved next to the app. EN and ES change the interface language. The audio is always in Spanish.": "LumaDub 1.3.1  ·  Doblaje local\n\nGenera una pista MP3 en español a partir de audio o video en inglés. La voz sintética A interpreta a todos los hablantes.\n\nUsa el icono de la hoja para revisar el guion. Para reanudar una tarea, selecciona el video y vuelve a generar.\n\nCada proyecto se guarda junto a la aplicación. EN y ES cambian el idioma de la interfaz. El audio se genera en español.",
+  "LumaDub 1.4.0  ·  Local dubbing\n\nCreate a Spanish MP3 track from English audio or video. Voice A is a single synthetic voice for all speakers.\n\nSelect the document icon to review the script. To resume a job, select the video and start it again.\n\nEach project is saved next to the app. EN and ES change the interface language. The audio is always in Spanish.": "LumaDub 1.4.0  ·  Doblaje local\n\nGenera una pista MP3 en español a partir de audio o video en inglés. La voz sintética A interpreta a todos los hablantes.\n\nUsa el icono de la hoja para revisar el guion. Para reanudar una tarea, selecciona el video y vuelve a generar.\n\nCada proyecto se guarda junto a la aplicación. EN y ES cambian el idioma de la interfaz. El audio se genera en español.",
   "ENGLISH": "INGLÉS",
   "SPANISH": "ESPAÑOL",
   "Dubbing generator": "Generación de doblaje",
@@ -125,5 +125,23 @@
   "Overlap at {} s.": "Solapamiento en {} s",
   "Missing audio at {} s.": "Frase sin audio en {} s",
   "Check failed. {} samples, peak {}, start offset {} s.": "Control fallido. Muestras {}, pico {}, desfase de inicio {} s.",
-  "Incomplete translation at {} s.": "Traducción incompleta en {} s."
+  "Incomplete translation at {} s.": "Traducción incompleta en {} s.",
+  "Check spoken negation": "Revisar negación en el audio",
+  "Check speech": "Revisar pronunciación",
+  "Long take": "Toma larga sin comprobar",
+  "Unrecognized speech": "Voz sin reconocer",
+  "Check units": "Revisar unidades",
+  "Check percentage": "Revisar porcentaje",
+  "Check negation": "Revisar negación",
+  "Check formula": "Revisar fórmula",
+  "Check identifier": "Revisar identificador",
+  "Check technical term": "Revisar término técnico",
+  "All rows ({})": "Todas las filas ({})",
+  "Needs review ({})": "Por revisar ({})",
+  "Confirm language ({})": "Confirmar idioma ({})",
+  "Confirm language": "Confirmar idioma",
+  "Heard · {}": "Se oyó · {}",
+  "Check the original audio. Edit the Spanish text or tick the box to approve each line.": "Escucha el original. Edita el español o marca la casilla para aprobar cada línea.",
+  "Open the script and edit or confirm the language switch at {} before generating audio.": "Abre el guion y corrige o confirma el cambio de idioma en {} antes de generar el audio.",
+  "Review the marked scripts, then generate audio again.": "Revisa los guiones marcados y vuelve a generar el audio."
 }

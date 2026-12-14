@@ -1,6 +1,8 @@
 """Group speech at pauses and punctuation for offline English-to-Spanish translation."""
 
 import storage
+from quality import repair_source, repair_target, translation_warnings
+from language_check import uncertain, check_language
 import re, csv, json, math
 from core import MODELS, report, writejson
 
@@ -72,71 +74,8 @@ def substitute(s, entries):
     return re.sub(r"\s+", " ", s).strip()
 
 
-def uncertain(group):
-    confidence = [p for _, _, w, p in group if any(c.isalnum() for c in w)]
-    if len(confidence) < 2:
-        return False
-    average = sum(confidence) / len(confidence)
-    return average < 0.48 or (average < 0.68 and sum(p < 0.45 for p in confidence) >= 3)
-
-
-def check_language(video, groups, duration_s, threads):
-    """Check ambiguous passages using the recording itself."""
-    windows = []
-    for i, g in enumerate(groups):
-        if not uncertain(g):
-            continue
-        a, b = g[0][0], g[-1][1]
-        if windows and a - windows[-1][1] <= 3 and b - windows[-1][0] <= 23:
-            windows[-1][1] = b
-            windows[-1][2].append(i)
-        else:
-            windows.append([a, b, [i]])
-    if not windows:
-        return set()
-    import subprocess
-    import numpy as np
-    from faster_whisper import WhisperModel
-    from core import FF
-
-    detector = WhisperModel(
-        str(MODELS / "multi"),
-        device="cpu",
-        compute_type="int8",
-        cpu_threads=min(3, threads),
-        local_files_only=True,
-    )
-    changes = set()
-    for j, (a, b, indices) in enumerate(windows):
-        start = max(0, a - 0.45)
-        i = indices[-1] + 1
-        end = min(duration_s, max(b + 0.8, a + 7.4), groups[i][0][0] if i < len(groups) else duration_s)
-        cmd = FF + [
-            "-ss",
-            str(start),
-            "-i",
-            video,
-            "-t",
-            str(end - start),
-            "-vn",
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            "-f",
-            "f32le",
-            "-",
-        ]
-        audio = np.frombuffer(subprocess.check_output(cmd), dtype="<f4")
-        if len(audio) >= 16000:
-            detected, prob, options = detector.detect_language(audio=audio)
-            if detected != "en" and prob >= 0.25 and dict(options).get("en", 0) < 0.2:
-                changes.update(indices)
-        report("Checking language", j + 1, len(windows))
-    return changes
-
-
 def prepare(s, context=""):
+    s = repair_source(s, context)
     local = context + " " + s
     # Context-sensitive recognition fixes protect genuine references
     # to fusion and electrons.
@@ -168,7 +107,10 @@ def prepare(s, context=""):
                 (r"cracker source of delay in the trans", "precursors of delayed neutrons"),
                 (r"(?:in )?muting format", "in multi-group format"),
                 (r"xenon (and|or) (?:some ion|samayon)", r"xenon \1 samarium"),
-                (r"prompt and delay the patient soft term", "prompt and delayed fission source term"),
+                (
+                    r"prompt and delay the patient soft term",
+                    "prompt and delayed fission source term",
+                ),
                 (r"prompt-only source term", "prompt fission source term"),
                 (r"pin-free path(s?)", r"mean free path\1"),
                 (r"thermal hololics|thermohyrolyx|thermohydrolics", "thermal hydraulics"),
@@ -251,7 +193,10 @@ def prepare(s, context=""):
             ("dismounty factor", "discontinuity factor"),
             ("six labels of that node", "six neighboring nodes"),
             ("the spac(e|ial) derivative", "the spatial derivative"),
-            ("(?:kilo of|kilof|kiloft|closed|critical officer) (?:subspace|space)", "Krylov subspace"),
+            (
+                "(?:kilo of|kilof|kiloft|closed|critical officer) (?:subspace|space)",
+                "Krylov subspace",
+            ),
             ("GM[- ]RES", "GMRES"),
             ("predator-corrector", "predictor-corrector"),
             (
@@ -349,7 +294,11 @@ def terms(es, en):
             lambda m: "valores propios" if "valores" in m[0].lower() else "valor propio",
         ),
         ("pin cell", r"c[eé]lulas? de l[áa]piz|celdas? de l[áa]piz", "celda de una barra"),
-        ("energy bin", r"(?:cajas|contenedores|depósitos|cubos) de energía", "intervalos de energía"),
+        (
+            "energy bin",
+            r"(?:cajas|contenedores|depósitos|cubos) de energía",
+            "intervalos de energía",
+        ),
         (
             "computational fluid dynamics",
             r"dinámica (?:del fluido|de (?:los )?fluidos) computacional",
@@ -433,7 +382,10 @@ def terms(es, en):
         es = substitute(
             es,
             [
-                (r"(?:montaje|conjunto|ensamblaje|ensamble) de combustible", "elemento combustible"),
+                (
+                    r"(?:montaje|conjunto|ensamblaje|ensamble) de combustible",
+                    "elemento combustible",
+                ),
                 (
                     r"(?:montajes|conjuntos|ensamblajes|ensambles) de combustible",
                     "elementos combustibles",
@@ -476,10 +428,13 @@ def terms(es, en):
         es = substitute(es, [(r"tubo(s?) (?:de )?guías?", r"tubo\1 guía")])
     if "burnable" in en.lower():
         es = substitute(
-            es, [(r"veneno(s?) (?:quemable|combustible|consumible)s?", r"absorbente\1 consumible\1")]
+            es,
+            [(r"veneno(s?) (?:quemable|combustible|consumible)s?", r"absorbente\1 consumible\1")],
         )
     if "pin pitch" in en.lower():
-        es = substitute(es, [(r"paso (?:del|de la) (?:pasador|alfiler|pin|clavija)", "paso de la red")])
+        es = substitute(
+            es, [(r"paso (?:del|de la) (?:pasador|alfiler|pin|clavija)", "paso de la red")]
+        )
     if re.search(r"\b(?:nuclear|fuel|CASMO|reactor)\b", en, re.I):
         es = substitute(
             es,
@@ -590,7 +545,9 @@ def correct(es, en):
             (r"(\w+(?: \w+){1,5})(?:,? \1){2,}", r"\1"),
         ],
     )
-    s = re.sub(r"^(?:Así que,? |Entonces,? |Por lo tanto,? |Así pues,? )(?=.{45})", "", s, flags=re.I)
+    s = re.sub(
+        r"^(?:Así que,? |Entonces,? |Por lo tanto,? |Así pues,? )(?=.{45})", "", s, flags=re.I
+    )
     # Avoid literal translations of common spoken expressions.
     s = substitute(
         s,
@@ -604,18 +561,24 @@ def correct(es, en):
                 "algunos temas que comentamos la vez pasada",
             ),
             ("fuimos a través de", "repasamos"),
-            ("eso fue un resumen que hicimos en el cálculo de celda", "repasamos el cálculo de celda"),
+            (
+                "eso fue un resumen que hicimos en el cálculo de celda",
+                "repasamos el cálculo de celda",
+            ),
             ("cálculo de celda, los métodos", "cálculo de celda y los métodos"),
             ("y los métodos implementados como en", "y los métodos utilizados, por ejemplo, en"),
             ("todos los diferentes pasos", "todos los pasos"),
         ],
     )
     s = re.sub(
-        r"^(Usted va a hacer|Usted va a realizar) (?:algunos )?cálculos\b", "Van a hacer cálculos", s
+        r"^(Usted va a hacer|Usted va a realizar) (?:algunos )?cálculos\b",
+        "Van a hacer cálculos",
+        s,
     )
     s = re.sub(r"(?<=\w) y hoy vamos a\b", ". Hoy vamos a", s, flags=re.I)
     s = re.sub(r"\. ([a-záéíóúüñ])", lambda m: m[0].upper(), s)
-    s = s.replace(" ,", ",").replace(" .", ".").strip(" ,;–-")
+    s = s.replace(" ,", ",").replace(" .", ".").strip(" ,;")
+    s = repair_target(s, en)
     if s and s[-1] not in ".?!":
         s += "."
     return s[:1].upper() + s[1:]
@@ -625,7 +588,7 @@ def sentences(text, context=""):
     """Translate one sentence at a time and preserve the full segment for timing and speech."""
     parts = []
     start = 0
-    for split in re.finditer(r'(?<=[.!?])\s+(?=["“(]?[A-Z0-9])', text):
+    for split in re.finditer(r'(?<=[.!?])\s+(?=["“(]?[A-Za-z0-9])', text):
         phrase = text[start : split.start()].strip()
         if re.search(r"\b(?:[A-Z]|Mr|Mrs|Ms|Dr|Prof|Fig|Eq|No|e\.g|i\.e|vs)\.$", phrase):
             continue
@@ -683,7 +646,14 @@ def translate(groups, base, threads=3, changes=()):
         es = " ".join(texts)
         flags = [w.strip() for _, _, w, c in g if c < 0.44 and len(w.strip()) > 2]
         if i in changes:
-            flags.insert(0, "Possible language switch")
+            flags.insert(
+                0,
+                (
+                    "Confirm language"
+                    if isinstance(changes, dict) and changes[i]
+                    else "Possible language switch"
+                ),
+            )
         elif uncertain(g):
             flags.insert(0, "Uncertain speech")
         if (
@@ -696,8 +666,10 @@ def translate(groups, base, threads=3, changes=()):
             r"\b(?:fission|reactor|neutrons?|k-eff\w*)\b", en, re.I
         ):
             flags.append("Fission / fusion")
-        if set(re.findall(r"\d+", en)) - set(re.findall(r"\d+", es)):
-            flags.insert(0, "Check numbers")
+        if re.search(r"\b\d+ kgs?\b", originals[i], re.I) and re.search(r"\b\d+ cases\b", en, re.I):
+            flags.insert(0, "Check units")
+        for source, translated in zip(parts, texts):
+            flags[:0] = translation_warnings(source, translated)
         if len(es) > 21 * (b - a) + 10:
             flags.append("Pace")
         if any(len(y) > 1.85 * len(x) + 10 or len(y) < len(x) * 0.48 for x, y in zip(parts, texts)):

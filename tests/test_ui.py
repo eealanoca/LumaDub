@@ -67,7 +67,9 @@ def check_interface(app, window, ui_language):
 
     assert point(24, window.height() - 32).lightness() < 15
     assert point(24, 80).lightness() > 25
-    active = window.group.button(0).grab().toImage().pixelColor(round(11 * factor), round(15 * factor))
+    active = (
+        window.group.button(0).grab().toImage().pixelColor(round(11 * factor), round(15 * factor))
+    )
     assert active.blue() > active.red() > active.green() and active.saturation() > 145
     assert snapshot.save(str(PROJECT_ROOT / f"compact-{ui_language}.png"))
     window.resize(previous)
@@ -88,7 +90,7 @@ def check_interface(app, window, ui_language):
         QTimer.singleShot(120, inspect_dialog)
         action()
     assert captures[0][:2] == (QFileDialog, "Selecciona los archivos" if es else "Choose files")
-    assert captures[1][0] == QMessageBox and "LumaDub 1.3" in captures[1][2]
+    assert captures[1][0] == QMessageBox and "LumaDub 1.4" in captures[1][2]
     assert not any(re.search(r"\b(clases?|lectures?)\b", a + " " + b, re.I) for _, a, b in captures)
 
 
@@ -125,7 +127,11 @@ def run_tests():
     click(v.group.button(1))
     assert v.mode() == "preview"
     click(v.languages.button(0))
-    assert v.mode() == "preview" and i18n.preference() == "en" and v.generate.text() == "Create preview"
+    assert (
+        v.mode() == "preview"
+        and i18n.preference() == "en"
+        and v.generate.text() == "Create preview"
+    )
     click(v.group.button(2))
     assert v.mode() == "script"
     click(v.group.button(0))
@@ -169,6 +175,33 @@ def run_tests():
     r = v.items[-1]
     script = r.dir / "Script.tsv"
     text = read_script(script)[0][2]
+    from translation import save
+
+    sample = PROJECT_ROOT / "Review.tsv"
+    save(
+        [
+            [0, 2, "Muy bien.", "Fine.", ""],
+            [2, 5, "Hola.", "Hello.", "Confirm language"],
+            [6, 7, "Dos.", "Two.", "Check numbers"],
+        ],
+        sample,
+    )
+    for lang in ["es", "en"]:
+        i18n.switch(lang)
+        review = Editor(sample, v)
+        assert review.scope.currentIndex() == 2 and review.tab.isRowHidden(0)
+        assert not review.tab.isRowHidden(1) and review.tab.isRowHidden(2)
+        review.scope.setCurrentIndex(1)
+        assert review.tab.isRowHidden(0) and not review.tab.isRowHidden(2)
+        review.search.setText("Dos")
+        assert review.tab.isRowHidden(1) and not review.tab.isRowHidden(2)
+        review.search.clear()
+        review.scope.setCurrentIndex(0)
+        assert not review.tab.isRowHidden(0)
+    review.tab.item(1, 3).setCheckState(Qt.Checked)
+    review.save()
+    assert "Confirm language" not in sample.read_text() and "Check numbers" in sample.read_text()
+    assert len(read_script(sample, check_through=7)) == 3
     ed = Editor(script, v)
     assert (
         ed.windowTitle() == "Review script"
@@ -191,6 +224,25 @@ def run_tests():
     click(v.languages.button(0))
     ed.tab.item(0, 2).setText(text)
     ed.save()
+    # A language hold must leave the script editable and the earlier MP3 untouched.
+    previous = output_path(r.dir).read_bytes()
+    original_script = script.read_bytes()
+    save([[0.0, 2.0, "Hola.", "Hi.", "Confirm language"]], script)
+    r.refresh()
+    assert r.check.isChecked()
+    click(v.generate)
+    t.restart()
+    while v.active and t.elapsed() < 30000:
+        QTest.qWait(100)
+    assert not v.active and not v.failures and len(v.held) == 1
+    assert r.script.isEnabled() and r.msg.text() == "Check language"
+    assert previous == output_path(r.dir).read_bytes()
+    review = Editor(script, v)
+    review.tab.item(0, 2).setText("Buenas tardes.")
+    review.save()
+    assert read_script(script, check_through=3)[0][2] == "Buenas tardes."
+    script.write_bytes(original_script)
+    print("Language hold and editing passed.", flush=True)
     click(r.remove_item)
     assert len(v.items) == 1 and script.exists()
     click(close_button)

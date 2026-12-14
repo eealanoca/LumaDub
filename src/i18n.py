@@ -36,7 +36,7 @@ def switch(code, save=False):
         temp.replace(PREF)
 
 
-ABOUT = "LumaDub 1.3.1  ·  Local dubbing\n\nCreate a Spanish MP3 track from English audio or video. Voice A is a single synthetic voice for all speakers.\n\nSelect the document icon to review the script. To resume a job, select the video and start it again.\n\nEach project is saved next to the app. EN and ES change the interface language. The audio is always in Spanish."
+ABOUT = "LumaDub 1.4.0  ·  Local dubbing\n\nCreate a Spanish MP3 track from English audio or video. Voice A is a single synthetic voice for all speakers.\n\nSelect the document icon to review the script. To resume a job, select the video and start it again.\n\nEach project is saved next to the app. EN and ES change the interface language. The audio is always in Spanish."
 SPANISH = json.loads(Path(__file__).with_name("es.json").read_text(encoding="utf-8"))
 ENGLISH = {value: key for key, value in SPANISH.items()}
 

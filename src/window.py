@@ -4,6 +4,8 @@ from PyQt5.QtCore import *
 from PyQt5.QtWidgets import *
 from PyQt5.QtGui import *
 import storage
+from core import LANGUAGE_HOLD, clip_path
+from speech_review import read_review
 from pathlib import Path
 import os, sys, subprocess as sp, signal, json, math, csv, time
 from main import (
@@ -95,7 +97,9 @@ def draw(p, n, x, y, d=20, c=WHITE):
 
     if n == "wave":
         p.setPen(QPen(color, 2.2, Qt.SolidLine, Qt.RoundCap))
-        for i, (a, b) in enumerate([(10, 14), (6, 17), (3, 19), (8, 15), (10, 21), (5, 16), (10, 13)]):
+        for i, (a, b) in enumerate(
+            [(10, 14), (6, 17), (3, 19), (8, 15), (10, 21), (5, 16), (10, 13)]
+        ):
             p.drawLine(QPointF(1.5 + i * 3.5, a), QPointF(1.5 + i * 3.5, b))
     elif n == "plus":
         p.drawLine(5, 12, 19, 12)
@@ -252,7 +256,9 @@ class Button(QAbstractButton):
         if self.isDown():
             p.translate(0, 1)
         font = (
-            make_font(13, 700 if self.isChecked() else 400) if self.kind == "segment" else self.font()
+            make_font(13, 700 if self.isChecked() else 400)
+            if self.kind == "segment"
+            else self.font()
         )
         p.setFont(make_font(11, 800, 0.4) if self.kind == "language" else font)
         width_px = p.fontMetrics().horizontalAdvance(self.text())
@@ -393,7 +399,11 @@ def open_file(path):
             env.pop(key, None)
     env["PATH"] = env.get("LUMADUB_PATH", env["PATH"])
     sp.Popen(
-        ["xdg-open", str(path)], env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True
+        ["xdg-open", str(path)],
+        env=env,
+        stdout=sp.DEVNULL,
+        stderr=sp.DEVNULL,
+        start_new_session=True,
     )
 
 
@@ -405,6 +415,39 @@ def duration(path):
         return f"{t//3600:d}:{t//60%60:02}:{t%60:02}"
     except Exception:
         return "—"
+
+
+def review_rows(script):
+    """Keep machine speech checks separate from the editable script and its checksum."""
+    with script.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(storage.records(stream))
+    base = script.parent / ".lumadub"
+    notes = read_review(base)
+    for item in rows:
+        flags = (item.get("review") or "").split(", ")
+        item["hold"] = LANGUAGE_HOLD in flags
+        if notes:
+            name = clip_path(base, float(item["start_s"]), item["spanish"]).name
+            note = notes.get(name)
+            if note and not note["resolved"]:
+                item["speech"] = note["issue"]
+                item["heard"] = note.get("heard", "")
+                flags.append(note["issue"])
+        item["priority"] = any(
+            flag.startswith("Check ")
+            or flag
+            in (
+                LANGUAGE_HOLD,
+                "Possible language switch",
+                "Fission / fusion",
+                "Language",
+                "Uncertain speech",
+                "Unrecognized speech",
+                "Long take",
+            )
+            for flag in flags
+        )
+    return rows
 
 
 class QueueItem(QWidget):
@@ -456,10 +499,16 @@ class QueueItem(QWidget):
         self.remove_item.clicked.connect(lambda: window.remove_item(self))
         self.refresh()
 
+    def editable_script(self):
+        script = storage.script_path(self.dir)
+        if self.v.mode() == "preview" and not script.exists():
+            return storage.script_path(storage.preview_dir(self.dir))
+        return script
+
     def edit(self):
         try:
             with project_lock(self.dir):
-                d = Editor(storage.script_path(self.dir), self.v)
+                d = Editor(self.editable_script(), self.v)
                 if d.exec_():
                     self.refresh()
         except Exception as e:
@@ -468,22 +517,21 @@ class QueueItem(QWidget):
     def refresh(self):
         m = self.v.mode()
         res = status(self.dir, m)
-        review = False
-        if res in ("Audio ready", "Script ready", "Preview ready"):
-            script = storage.script_path(output_path(self.dir, m).parent)
+        script = self.editable_script()
+        if script.exists() and res != "Script changed":
             try:
-                with script.open(encoding="utf-8-sig", newline="") as f:
-                    review = any(
-                        "Possible language switch" in (r.get("review") or "")
-                        for r in storage.records(f)
-                    )
-            except (OSError, UnicodeError, csv.Error):
+                rows = review_rows(script)
+                if any(r["hold"] for r in rows):
+                    res = "Check language"
+                elif res and any(r["priority"] for r in rows):
+                    res = "Review script"
+            except (OSError, UnicodeError, csv.Error, ValueError, KeyError):
                 res = "Unverified"
-        self.msg.display("Check language" if review else res or "Pending")
+        self.msg.display(res or "Pending")
         self.msg.setProperty("error", "")
         self.msg.setToolTip("")
         self.check.setChecked(not is_ready(self.dir, m))
-        self.script.setEnabled((storage.script_path(self.dir)).exists())
+        self.script.setEnabled(script.exists())
         self.play.setEnabled(m != "script" and output_path(self.dir, m).exists())
         self.fraction = 0
         self.update()
@@ -532,10 +580,13 @@ class Editor(QDialog):
             "border-radius:8px;selection-background-color:#481396;selection-color:white}"
             "QLineEdit {padding:8px} QLineEdit:focus {border:1px solid #8d56ec}"
             "QHeaderView::section {background:#26262c;color:white;padding:6px;border:0px}"
+            "QTableWidget::indicator {width:14px;height:14px}"
+            "QTableWidget::indicator:unchecked {border:1px solid #b69ae8;border-radius:4px;background:#282033}"
+            "QTableWidget::indicator:checked {border:1px solid #dfd1ff;border-radius:4px;background:#8952e8}"
             "QTableWidget {gridline-color:#2d2c32} QTableWidget QPlainTextEdit,QTextEdit {background:#17151e;color:white}"
         )
-        with self.p.open(encoding="utf-8-sig", newline="") as f:
-            self.rows = list(storage.records(f))
+        self.rows = review_rows(self.p)
+        held = sum(r["hold"] for r in self.rows)
         box = QVBoxLayout(self)
         box.setContentsMargins(19, 16, 19, 18)
         box.setSpacing(12)
@@ -550,7 +601,28 @@ class Editor(QDialog):
         )
         self.search = QLineEdit()
         self.search.setPlaceholderText(tr("Search the transcript, translation or notes"))
-        box.addWidget(self.search)
+        search_bar = row(None, 0, 12)
+        search_bar.addWidget(self.search, 1)
+        self.scope = QComboBox()
+        self.scope.setStyleSheet(
+            "QComboBox {padding:7px 14px;background:#352452;border-radius:8px;color:white}"
+        )
+        self.scope.addItem(tr("All rows ({})", len(self.rows)))
+        self.scope.addItem(tr("Needs review ({})", sum(r["priority"] for r in self.rows)))
+        if held:
+            self.scope.addItem(tr("Confirm language ({})", held))
+            self.scope.setCurrentIndex(2)
+        search_bar.addWidget(self.scope)
+        box.addLayout(search_bar)
+        if held:
+            box.addWidget(
+                label(
+                    "Check the original audio. Edit the Spanish text or tick the box to approve each line.",
+                    13,
+                    500,
+                    "#cfadff",
+                )
+            )
         self.tab = QTableWidget(len(self.rows), 4)
         self.tab.setItemDelegateForColumn(2, EditableText(self.tab))
         self.tab.setHorizontalHeaderLabels(
@@ -566,18 +638,27 @@ class Editor(QDialog):
                     a = int(float(t))
                     t = f"{a//3600}:{a//60%60:02}:{a%60:02}"
                 if j == 3:
-                    t = ", ".join(tr(a) for a in t.split(", "))
+                    t = ", ".join(tr(a) for a in [r.get("speech"), *t.split(", ")] if a)
                 item = QTableWidgetItem(t)
-                item.setToolTip(t)
+                item.setToolTip(
+                    t + ("\n" + tr("Heard · {}", r["heard"]) if j == 3 and r.get("heard") else "")
+                )
                 if j != 2:
                     item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                     item.setForeground(QColor("#c9c9cd"))
+                if j == 3 and r["priority"]:
+                    item.setForeground(QColor("#cfadff"))
+                    if r["hold"]:
+                        item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                        item.setCheckState(Qt.Unchecked)
                 self.tab.setItem(i, j, item)
         self.tab.setColumnWidth(0, 74)
-        self.tab.setColumnWidth(3, 115)
+        self.tab.setColumnWidth(3, 165)
         for j in (1, 2):
             self.tab.horizontalHeader().setSectionResizeMode(j, QHeaderView.Stretch)
         self.search.textChanged.connect(self.filter_rows)
+        self.scope.currentIndexChanged.connect(lambda: self.filter_rows(self.search.text()))
+        self.filter_rows("")
         box.addWidget(self.tab)
         l = row(None, 0, 9)
         l.addStretch()
@@ -590,9 +671,15 @@ class Editor(QDialog):
         box.addLayout(l)
 
     def filter_rows(self, text):
-        for i in range(len(self.rows)):
+        scope = self.scope.currentIndex()
+        for i, r in enumerate(self.rows):
+            hidden = (scope == 1 and not r["priority"]) or (scope == 2 and not r["hold"])
             self.tab.setRowHidden(
-                i, not any(text.casefold() in self.tab.item(i, j).text().casefold() for j in range(4))
+                i,
+                hidden
+                or not any(
+                    text.casefold() in self.tab.item(i, j).text().casefold() for j in range(4)
+                ),
             )
 
     def save(self):
@@ -606,17 +693,22 @@ class Editor(QDialog):
                     self, tr("Missing text"), tr("Enter a translation for row {}.", i + 1)
                 )
                 return
+            flags = r.get("review", "") if es == r["spanish"] else ""
+            if r["hold"] and self.tab.item(i, 3).checkState() == Qt.Checked:
+                flags = ", ".join(flag for flag in flags.split(", ") if flag != LANGUAGE_HOLD)
             data.append(
                 [
                     r["start_s"],
                     r["end_s"],
                     es,
                     r.get("original", ""),
-                    r.get("review", "") if es == r["spanish"] else "",
+                    flags,
                 ]
             )
         try:
-            if any(d[2] != r["spanish"] for d, r in zip(data, self.rows)):
+            if any(
+                d[2] != r["spanish"] or d[4] != r.get("review", "") for d, r in zip(data, self.rows)
+            ):
                 save(data, self.p)
         except OSError as e:
             QMessageBox.warning(self, tr("Could not save"), i18n.error(e))
@@ -709,7 +801,9 @@ class Panel(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setBrush(QColor(255, 255, 255, self.tint))
         p.setPen(QPen(QColor(255, 255, 255, 35), 1))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), self.radius, self.radius)
+        p.drawRoundedRect(
+            QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), self.radius, self.radius
+        )
 
 
 class Window(QWidget):
@@ -759,7 +853,9 @@ class Window(QWidget):
         panel = Panel(15, 19)
         panel.setFixedHeight(69)
         line = row(panel, 14, 8)
-        icon = Button(icon_name="wave", kind="soft", tip="Voice A profile", width_px=38, height_px=38)
+        icon = Button(
+            icon_name="wave", kind="soft", tip="Voice A profile", width_px=38, height_px=38
+        )
         icon.clicked.connect(self.about)
         line.addWidget(icon)
         voice = QVBoxLayout()
@@ -1006,6 +1102,7 @@ class Window(QWidget):
         self.manual = False
         self.total = len(self.pending)
         self.failures = []
+        self.held = []
         self.cancelled = False
         for b in self.group.buttons() + [self.choose, self.select_all]:
             b.setEnabled(False)
@@ -1024,7 +1121,7 @@ class Window(QWidget):
             for r in self.items:
                 r.check.setEnabled(True)
                 r.remove_item.setEnabled(True)
-                r.script.setEnabled((storage.script_path(r.dir)).exists())
+                r.script.setEnabled(r.editable_script().exists())
             self.summary()
             if self.cancelled:
                 self.message.display("Stopped. Run again to resume.")
@@ -1035,6 +1132,8 @@ class Window(QWidget):
                     tr("Some videos could not be processed"),
                     "\n\n".join(f"{name}\n{i18n.error(reason)}" for name, reason in self.failures),
                 )
+            elif self.held:
+                self.message.display("Review the marked scripts, then generate audio again.")
             else:
                 self.message.display("Done. Open each video’s folder to see the result.")
             return
@@ -1042,6 +1141,7 @@ class Window(QWidget):
         self.active = r
         r.msg.display("Preparing…")
         self.error = ""
+        self.review_message = ""
         self.message.display(
             "Video {} of {}   ·   {}", self.total - len(self.pending), self.total, r.video.stem[:37]
         )
@@ -1077,6 +1177,9 @@ class Window(QWidget):
                 step, i, n, m = json.loads(line)
             except (TypeError, ValueError):
                 continue
+            if step == "Check language":
+                self.review_message = m
+                continue
             if step == "Error":
                 self.error = m
                 continue
@@ -1093,9 +1196,13 @@ class Window(QWidget):
         r.fraction = 0
         if self.cancelled:
             r.msg.display("Stopped")
+        elif self.review_message:
+            self.held.append(r.video.name)
+            r.msg.display("Check language")
+            r.msg.setToolTip(i18n.error(self.review_message))
         elif end or not is_ready(r.dir, self.mode()):
-            r.msg.display("Error")
             reason = self.error or "Processing stopped. Check free disk space and try again."
+            r.msg.display("Error")
             r.msg.setProperty("error", reason)
             r.msg.setToolTip(i18n.error(reason))
             self.failures.append((r.video.name, reason))
@@ -1201,7 +1308,7 @@ def application():
     app.setStyle("Fusion")
     app.setPalette(dark_palette())
     app.setApplicationName("LumaDub")
-    app.setApplicationVersion("1.3")
+    app.setApplicationVersion("1.4.0")
     base = Path(__file__).resolve().parent.parent
     for f in (base / "fonts").glob("*.ttf"):
         QFontDatabase.addApplicationFont(str(f))

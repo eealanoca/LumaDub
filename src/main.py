@@ -3,7 +3,7 @@
 import storage
 from pathlib import Path
 from functools import lru_cache
-import os, sys, json, shutil, hashlib, fcntl, argparse, contextlib
+import os, sys, json, shutil, hashlib, fcntl, argparse, contextlib, time
 
 PROJECT_ROOT = Path(os.environ.get("LUMADUB_ROOT", Path(__file__).resolve().parents[2])).resolve()
 EXTENSIONS = {
@@ -178,6 +178,10 @@ def _checksum(path, identity):
 
 def checksum(path):
     st = path.stat()
+    # Same-size edits can share timestamps on coarse filesystems.
+    if st.st_size < 1048576 or time.time_ns() - st.st_ctime_ns < 2_000_000_000:
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
     return _checksum(path, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
 
 
@@ -236,7 +240,7 @@ def run_project(video, mode="full", workers=3, force=False):
         threads = min(6, max(1, (os.cpu_count() or 4) // 2))
         if mode == "preview" and (storage.script_path(p)).is_file():
             signature = checksum(storage.script_path(p))
-            originals = read_script(storage.script_path(p))
+            originals = read_script(storage.script_path(p), check_through=dur + 0.001)
             preview = [[t, b, s, "", ""] for t, b, s in originals if b <= dur + 0.001]
             if not preview:
                 raise ValueError("No complete phrases in the first 45 seconds.")
@@ -252,12 +256,14 @@ def run_project(video, mode="full", workers=3, force=False):
             if script.exists():
                 raise ValueError("The script changed during translation.")
             save(rows, script)
-        data = read_script(script)
+        data = read_script(script, check_through=None if mode == "script" else float("inf"))
         if mode != "script":
             previous = checksum(script)
             narrate(base, data, num=workers)
             if checksum(script) != previous:
-                raise ValueError("The script has changed. Regenerate the audio to include your edits.")
+                raise ValueError(
+                    "The script has changed. Regenerate the audio to include your edits."
+                )
             mix(base, data, dur, dest, script, previous)
         report("Done", 1, 1, str(dest))
         return dest
@@ -268,7 +274,9 @@ def main():
     from i18n import tr
 
     lang = argparse.ArgumentParser(add_help=False)
-    lang.add_argument("--lang", choices=i18n.LANGUAGES, default=i18n.current, help=argparse.SUPPRESS)
+    lang.add_argument(
+        "--lang", choices=i18n.LANGUAGES, default=i18n.current, help=argparse.SUPPRESS
+    )
     # Accept old command lines without exposing a second set of options in help.
     legacy = {
         "--idioma": "--lang",
@@ -330,13 +338,17 @@ def main():
         import av, ctranslate2, supertonic, sentencepiece, faster_whisper, subprocess
         from PyQt5 import QtWidgets
 
-        if not all((MODELS / f / "model.bin").is_file() for f in ["whisper", "multi", "translation"]):
+        if not all(
+            (MODELS / f / "model.bin").is_file() for f in ["whisper", "multi", "translation"]
+        ):
             raise ValueError(tr("Missing models"))
         subprocess.run(FF + ["-version"], stdout=subprocess.DEVNULL, check=True)
         load_voice(1)
         print("LumaDub • " + tr("Models, voice, video and interface available."))
         return 0
     if args.process or args.verify:
+        from core import ReviewRequired
+
         if not args.videos:
             parser.error(tr("Select at least one video."))
         failed = False
@@ -346,6 +358,9 @@ def main():
                     print(json.dumps(verify_project(video, args.mode), ensure_ascii=False))
                 else:
                     run_project(video, args.mode, args.workers, args.regenerate)
+            except ReviewRequired as e:
+                print(json.dumps(["Check language", 0, 1, str(e)], ensure_ascii=False), flush=True)
+                failed = True
             except Exception as e:
                 print(json.dumps(["Error", 0, 1, i18n.error(e)], ensure_ascii=False), flush=True)
                 failed = True

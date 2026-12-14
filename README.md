@@ -32,6 +32,14 @@ For technical recordings, run **Script only** first. Click the document icon, ch
 
 The interface starts in English. **EN** and **ES** switch the interface language without changing the generated audio. Voice A is synthetic and narrates all speakers. The exported MP3 contains narration only. LumaDub leaves the original video intact.
 
+## Review the script and speech
+
+Open the document icon and select **Needs review** to focus on possible language switches, technical terms, numbers, units, negations and speech issues. Search works within the selected rows. The original column keeps the English recognizer’s output so you can compare it with the Spanish draft. A warning asks you to check the source recording. It can be a false alarm.
+
+**Check language** means that the multilingual model found strong evidence of a language switch. The English transcript and its translation may both be unreliable. The app saves the draft and pauses that video before synthesis. Other queue items can still run. In **Confirm language**, compare each highlighted line with the recording, then edit the Spanish or tick its box to accept the existing text. Choose **Save script** and run **Full dub** again. A preview only checks the lines it uses. Batch processing reports the first affected timestamp and exits with a nonzero status until review is complete.
+
+New voice clips are checked for repeated words and syllables, fused words and missing negations. LumaDub can try up to four alternative takes, keeping the same voice and script. If no take meets the checks, the original clip stays in place with a review note. Hover over the note for the recognized words when available. The local log is in `.lumadub/speech_review.json` inside the video folder. Existing scripts and recordings are preserved when the application is updated.
+
 ## Find your files
 
 LumaDub creates one folder per recording next to the AppImage. Files selected from elsewhere are copied into that folder. Removing an item from the queue leaves the files on disk.

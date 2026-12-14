@@ -18,7 +18,11 @@ class Dubbing(unittest.TestCase):
         self.p = Path(scratch.name)
 
     def test_overlap(self):
-        left = [[149.5, 149.9, " fuel", 0.91], [149.9, 150, " rod", 0.91], [150, 150.5, " cell.", 0.94]]
+        left = [
+            [149.5, 149.9, " fuel", 0.91],
+            [149.9, 150, " rod", 0.91],
+            [150, 150.5, " cell.", 0.94],
+        ]
         right = [
             [149.59, 149.94, " fuel", 0.88],
             [149.94, 150.12, " rod", 0.82],
@@ -92,6 +96,129 @@ class Dubbing(unittest.TestCase):
         result = translate([[[3, 8, text, 0.94]]], self.p)
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0][:3], [3, 8, "Fox usa 2.5. ¿Otra pregunta?"])
+
+    def test_technical_sound_alikes(self):
+        cases = [
+            ("Control roads", "In the reactor core", "control rods"),
+            ("The sine of the MTC", "A negative coefficient", "sign of the mtc"),
+            ("The ln natural gasm of P", "Take the derivative", "natural logarithm of p"),
+            ("Some ion", "The xenon peak", "samarium"),
+            ("Xenon and samayom", "", "xenon and samarium"),
+            ("Fissure products", "From fission", "fission products"),
+            ("JNFK, Jacobian free Newton-Krilloff", "", "jfnk, jacobian-free newton-krylov"),
+            ("Same implicit coupling", "", "semi-implicit coupling"),
+            ("The sim.imp file", "", "sim.inp"),
+        ]
+        for original, context, result in cases:
+            with self.subTest(original=original):
+                self.assertIn(result, prepare(original, context).casefold())
+        self.assertIn("matriz jacobiana", correct("El jacobino", "The Jacobian"))
+        self.assertIn("samario", correct("Xenon y Samarium", "Xenon and samarium"))
+
+    def test_homophones_outside_context(self):
+        for text in (
+            "The sine of the angle",
+            "Some ion",
+            "Control roads",
+            "Efficient power supply",
+            "An ethical model",
+            "I see a fissure",
+            "The Jacobian 3",
+            "The fusion reaction",
+        ):
+            self.assertEqual(prepare(text), text)
+        self.assertIn("ion beam", prepare("Some ion beam", "Xenon"))
+        self.assertIn("reaction", prepare("A fusion reaction", "A neutron source"))
+
+    def test_cases_require_arithmetic(self):
+        for n, expected in [(25, "cases"), (28, "kgs")]:
+            text = f"{n} kgs, the initial case, then 24 hours, one result per hour."
+            self.assertIn(f"{n} {expected}", prepare(text))
+        self.assertIn("25 kgs", prepare("The sample weighs 25 kgs."))
+
+    def test_numbers_and_signs(self):
+        from quality import translation_warnings as warnings
+
+        for original, translated in [
+            ("1 1 2", "1 2"),
+            ("1 2", "2 1"),
+            ("2", "2 4"),
+            ("−0.7", "0,7"),
+            ("3.5", "35"),
+            ("minus 8", "8"),
+        ]:
+            self.assertIn("Check numbers", warnings(original, translated))
+        self.assertNotIn("Check numbers", warnings("-2.50", "menos 2,5"))
+        self.assertTrue(correct("-2,5", "-2.5").startswith("-"))
+        self.assertNotIn("Check units", warnings("30 percent", "30 por ciento"))
+        self.assertIn("Check units", warnings("30 ppm", "30 pcm"))
+        self.assertIn(
+            "Check percentage", warnings("200%, meaning 100% full power", "200%, o sea 100%")
+        )
+        self.assertIn("Check formula", warnings("k-effective below zero", "k efectivo bajo cero"))
+
+    def test_polarity_and_terms(self):
+        from quality import translation_warnings as warnings
+
+        self.assertIn("Check negation", warnings("It does not change", "Cambia"))
+        self.assertIn("Check negation", warnings("It changes", "No cambia"))
+        self.assertFalse(warnings("It is nonlinear", "No es lineal"))
+        self.assertIn("Check technical term", warnings("It is nonlinear", "Es lineal"))
+        self.assertIn("Check identifier", warnings("Read sim.inp", "Lee el archivo"))
+        self.assertIn("Check scale", warnings("Product and microscopic cross section", "Producto"))
+        self.assertEqual(
+            sentences("It falls. then it reverses."), ["It falls.", "Then it reverses."]
+        )
+
+    def test_keep_raw_transcript(self):
+        text = "The control roads in a reactor."
+        (self.p / "translations.json").write_text(
+            json.dumps({"The control rods in a reactor.": "Las varillas de control en un reactor."})
+        )
+        row = translate([[[1, 5, text, 0.99]]], self.p)[0]
+        self.assertEqual(row[3], text)
+        self.assertIn("barras de control", row[2])
+
+    def test_short_exchanges_and_review(self):
+        from language_check import exchanges
+
+        def turn(t, probability=0.95):
+            return [[t, t + 0.5, " Hi", probability], [t + 0.6, t + 1, " there", probability]]
+
+        self.assertEqual(list(exchanges([turn(1), turn(25), turn(30)])), [])
+        self.assertEqual(list(exchanges([turn(1, 0.3), turn(25), turn(30), turn(85)])), [[0, 1, 2]])
+        script = self.p / "Script.tsv"
+        save([[0, 1, "Hola.", "Hi.", ""], [82, 86, "Bien.", "Fine.", "Confirm language"]], script)
+        self.assertEqual(len(read_script(script, check_through=45)), 2)
+        with self.assertRaisesRegex(ValueError, "0:01:22"):
+            read_script(script, check_through=float("inf"))
+        save([[0, 1, "Hola.", "Hi.", "Possible language switch"]], script)
+        self.assertEqual(len(read_script(script, check_through=float("inf"))), 1)
+
+    def test_spoken_identifiers(self):
+        from core import pronunciation
+
+        self.assertIn("jota efe ene ka", pronunciation("JFNK"))
+        self.assertIn("punto i ene pe", pronunciation("sim.inp"))
+        self.assertIn("uno sobre pe", pronunciation("ln(1/p)"))
+        self.assertIn("menos 5", pronunciation("−5"))
+        self.assertNotIn("menos", pronunciation("SIMULATE-3"))
+
+    def test_speech_artifacts(self):
+        from speech_review import speech_issue, new_digits
+
+        for expected, actual in [
+            ("intermedio", "intermermedio"),
+            ("intermedio", "intermer medio"),
+            ("primero tenemos", "primemos"),
+            ("semiimplícito", "se mimplicicito"),
+        ]:
+            self.assertTrue(speech_issue(expected, actual))
+        self.assertTrue(speech_issue("Ya no cambia", "Ya cambia"))
+        self.assertFalse(speech_issue("Muy, muy bien", "muy muy bien"))
+        self.assertFalse(speech_issue("semiimplícito", "semimplicito"))
+        self.assertFalse(new_digits("uno sobre pe", "unos sobre p", "1 sobre p"))
+        self.assertTrue(new_digits("Gauss Seidel", "Gauss Sydel", "Gauss 6 del"))
 
     def test_cache(self):
         f = self.p / "phrase.wav"

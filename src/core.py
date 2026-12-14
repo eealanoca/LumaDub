@@ -154,7 +154,12 @@ def transcribe(video, folder, duration_s, threads=3):
                 condition_on_previous_text=False,
             )
             words = [
-                [round(start + w.start, 3), round(start + w.end, 3), w.word, round(w.probability, 3)]
+                [
+                    round(start + w.start, 3),
+                    round(start + w.end, 3),
+                    w.word,
+                    round(w.probability, 3),
+                ]
                 for s in chunks
                 for w in s.words
             ]
@@ -166,6 +171,19 @@ def transcribe(video, folder, duration_s, threads=3):
 
 
 def pronunciation(text):
+    from quality import IDENTIFIERS
+
+    for term, spoken in IDENTIFIERS.items():
+        text = re.sub(r"\b" + re.escape(term) + r"\b", spoken, text, flags=re.I)
+    text = re.sub(
+        r"\bln\s*\(\s*(1\s*/\s*)?p\s*\)",
+        lambda m: "logaritmo natural de " + ("uno sobre " if m[1] else "") + "pe",
+        text,
+        flags=re.I,
+    )
+    text = re.sub(r"\bk[- ](?:efectiv[oa]|effective)\b", "ka efectivo", text, flags=re.I)
+    text = re.sub(r"(?<!\w)[−-]\s*(?=\d)", "menos ", text)
+    text = re.sub(r"\bGWd/tHM\b", "gigavatios día por tonelada de metal pesado", text)
     for orig, new in [
         ("MobaXterm", "Móba equis term"),
         ("ReactorModelling", "Riáctor Módelling"),
@@ -223,12 +241,30 @@ def pronunciation(text):
     return text.strip()
 
 
-def read_script(p):
+class ReviewRequired(ValueError):
+    """The script is available, but a language switch needs confirmation."""
+
+
+LANGUAGE_HOLD = "Confirm language"
+REVIEW_MESSAGE = (
+    "Open the script and edit or confirm the language switch at {} before generating audio."
+)
+
+
+def read_script(p, *, check_through=None):
     with p.open(encoding="utf-8-sig", newline="") as f:
         rows = list(storage.records(f))
     r = []
     for i, x in enumerate(rows):
         a, b = float(x["start_s"]), float(x["end_s"])
+        if (
+            check_through is not None
+            and b <= check_through
+            and LANGUAGE_HOLD in x.get("review", "").split(", ")
+        ):
+            start = int(a)
+            stamp = f"{start//3600}:{start//60%60:02}:{start%60:02}"
+            raise ReviewRequired(tr(REVIEW_MESSAGE, stamp))
         s = x["spanish"].strip()
         if not s:
             raise ValueError(tr("Enter a translation for row {}.", i + 1))
@@ -329,7 +365,9 @@ def narrate(base, script, num=3, threads=1, check_audio=True):
         futures = [pool.submit(synthesize_one, (base, threads, f)) for f in missing]
         for i, f in enumerate(as_completed(futures)):
             t, d = f.result()
-            report("Synthesizing", 1 + i + len(script) - len(missing), len(script), f"{t} · {d:.2f}")
+            report(
+                "Synthesizing", 1 + i + len(script) - len(missing), len(script), f"{t} · {d:.2f}"
+            )
     if pending:
         from speech_review import review
 
