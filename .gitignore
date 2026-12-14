@@ -1,0 +1,26 @@
+# Only source, documentation and redistributable UI resources belong in Git.
+/*
+!/.gitignore
+!/README.md
+!/COMPONENTS.md
+!/LICENSE-QtTranslations
+!/AppRun
+!/build.py
+!/lumadub.png
+!/qtbase_es.qm
+!/src/
+!/tests/
+!/docs/
+/src/*
+!/src/*.py
+!/src/es.json
+/tests/*
+!/tests/test_*.py
+!/tests/run.sh
+/docs/*
+!/docs/interface.png
+__pycache__/
+*.pyc
+*.AppImage
+.lumadub/
+.env*

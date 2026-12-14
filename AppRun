@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
+if [ -z "${LUMADUB_ROOT:-}" ]; then
+  if [ -n "${APPIMAGE:-}" ]; then
+    LUMADUB_ROOT="$(dirname -- "$APPIMAGE")"
+  else
+    LUMADUB_ROOT="$(dirname -- "$HERE")"
+  fi
+fi
+export LUMADUB_ROOT
+if ! mkdir -p "$LUMADUB_ROOT/.lumadub/tmp" "$LUMADUB_ROOT/.lumadub/cache"; then
+  echo "LumaDub needs write access next to the AppImage. / LumaDub necesita permiso de escritura junto a la AppImage." >&2
+  exit 1
+fi
+export TMPDIR="$LUMADUB_ROOT/.lumadub/tmp" XDG_CACHE_HOME="$LUMADUB_ROOT/.lumadub/cache"
+export LUMADUB_PREVIOUS_XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-}" LUMADUB_PREVIOUS_XDG_DATA_HOME="${XDG_DATA_HOME:-}"
+export XDG_CONFIG_HOME="$LUMADUB_ROOT/.lumadub/config" XDG_DATA_HOME="$LUMADUB_ROOT/.lumadub/datos"
+export PYTHONHOME="$HERE/usr" PYTHONPATH="$HERE/usr/lumadub/src" LUMADUB_MODELS="$HERE/usr/lumadub/models"
+export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 HF_HOME="$XDG_CACHE_HOME/hf" HF_HUB_OFFLINE=1
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=2
+export LUMADUB_PATH="$PATH"
+export LD_LIBRARY_PATH="$HERE/usr/lib:$HERE/usr/lib/python3.12/site-packages/PyQt5/Qt5/lib"
+export PATH="$HERE/usr/bin:$PATH"
+export QT_PLUGIN_PATH="$HERE/usr/lib/python3.12/site-packages/PyQt5/Qt5/plugins"
+export QT_QPA_PLATFORM_PLUGIN_PATH="$QT_PLUGIN_PATH/platforms"
+unset QT_STYLE_OVERRIDE QT_QPA_PLATFORMTHEME QML2_IMPORT_PATH PYTHONSTARTUP
+case "${QT_QPA_PLATFORM:-}" in wayland*) export QT_QPA_PLATFORM=xcb;; esac
+exec "$HERE/usr/bin/python3.12" -B -u "$PYTHONPATH/main.py" "$@"
